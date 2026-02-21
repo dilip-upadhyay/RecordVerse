@@ -8,14 +8,35 @@
 import SwiftUI
 
 struct ContentView: View {
+
+    @StateObject private var recorder = ScreenRecorder()
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+        TabView {
+            // MARK: Record Tab
+            RecordingControlsView(recorder: recorder)
+                .tabItem {
+                    Label("Record", systemImage: "record.circle")
+                }
+
+            // MARK: Recordings Tab
+            NavigationStack {
+                RecordingsListView(recorder: recorder)
+            }
+            .tabItem {
+                Label("Recordings", systemImage: "film.stack")
+            }
+            .badge(recorder.recordings.count > 0 ? recorder.recordings.count : 0)
         }
-        .padding()
+        .tint(Color(hex: "A78BFA"))
+        // Dark tab bar to match the overall theme
+        .onAppear {
+            let appearance = UITabBarAppearance()
+            appearance.configureWithOpaqueBackground()
+            appearance.backgroundColor = UIColor(red: 0.04, green: 0.04, blue: 0.10, alpha: 1)
+            UITabBar.appearance().standardAppearance = appearance
+            UITabBar.appearance().scrollEdgeAppearance = appearance
+        }
     }
 }
 
