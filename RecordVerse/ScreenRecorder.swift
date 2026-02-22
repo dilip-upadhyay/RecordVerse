@@ -239,7 +239,14 @@ final class ScreenRecorder: ObservableObject {
             bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         ) else { return nil }
 
-        // Animated hue gradient
+        // ── Fix coordinate system ────────────────────────────────────────────
+        // CGContext from CVPixelBuffer has Y=0 at BOTTOM (CG convention).
+        // UIKit drawing (NSString.draw) expects Y=0 at TOP.
+        // Applying a vertical flip makes both the gradient and text render correctly.
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+
+        // ── Animated hue gradient ────────────────────────────────────────────
         let progress  = CGFloat(index) / CGFloat(max(total - 1, 1))
         let hue       = progress.truncatingRemainder(dividingBy: 1.0)
         let topColor  = UIColor(hue: hue, saturation: 0.8, brightness: 0.6, alpha: 1).cgColor
@@ -251,17 +258,18 @@ final class ScreenRecorder: ObservableObject {
             locations: [0, 1]
         ) else { return pb }
 
+        // With the flipped CTM, y=0 is now the visual top → gradient goes top→bottom
         ctx.drawLinearGradient(gradient,
                                start: .zero,
                                end: CGPoint(x: 0, y: CGFloat(height)),
                                options: [])
 
-        // Push our CVPixelBuffer context as the current UIKit context so that
-        // UIKit text drawing APIs (NSString.draw) work without "invalid context" warnings.
+        // ── Text overlay ─────────────────────────────────────────────────────
+        // UIGraphicsPushContext makes UIKit draw into our flipped CGContext.
         UIGraphicsPushContext(ctx)
         let label = "RecordVerse  ·  Simulator Test  ·  Frame \(index + 1)/\(total)" as NSString
         label.draw(
-            in: CGRect(x: 20, y: height / 2 - 20, width: width - 40, height: 40),
+            in: CGRect(x: 20, y: CGFloat(height) / 2 - 20, width: CGFloat(width) - 40, height: 40),
             withAttributes: [
                 .foregroundColor: UIColor.white,
                 .font: UIFont.boldSystemFont(ofSize: 18)
@@ -291,6 +299,10 @@ final class ScreenRecorder: ObservableObject {
             ]
             let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
             vIn.expectsMediaDataInRealTime = true
+            // Portrait orientation transform — RPScreenRecorder delivers frames
+            // rotated 90° CCW relative to portrait, so we embed the correct
+            // rotation in the track metadata so players display it upright.
+            vIn.transform = CGAffineTransform(rotationAngle: .pi / 2)
             if writer.canAdd(vIn) { writer.add(vIn); videoInput = vIn }
 
             let audioSettings: [String: Any] = [
