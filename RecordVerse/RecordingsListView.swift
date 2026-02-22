@@ -35,11 +35,11 @@ struct RecordingsListView: View {
                 }
             }
         }
-        // ── Video Player sheet ──────────────────────────────────────────────
-        .sheet(item: $playSession) { session in
+        // ── Video Player (fullScreenCover avoids conflict with the share .sheet) ─
+        .fullScreenCover(item: $playSession) { session in
             VideoPlayerSheet(url: session.url)
         }
-        // ── Share sheet ─────────────────────────────────────────────────────
+        // ── Share sheet ────────────────────────────────────────────────────────
         .sheet(item: $shareItem) { session in
             ShareSheet(url: session.url)
         }
@@ -68,9 +68,8 @@ struct RecordingsListView: View {
         List {
             ForEach(recorder.recordings) { session in
                 recordingRow(session)
-                    // Tap anywhere on the row → play
-                    .contentShape(Rectangle())
-                    .onTapGesture { playSession = session }
+                    // simultaneousGesture fires even when inner Buttons absorb taps
+                    .simultaneousGesture(TapGesture().onEnded { playSession = session })
                     .listRowBackground(Color(hex: "12122A"))
                     .listRowSeparatorTint(.white.opacity(0.08))
             }
