@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import AVFoundation
 
 struct RecordingSession: Identifiable, Equatable {
     let id: UUID
@@ -40,22 +41,41 @@ struct RecordingSession: Identifiable, Equatable {
 
     // MARK: - Static Loader
 
+    /// Loads all recordings from the given directory.
+    /// Also cleans up orphaned / corrupted files (from extension OOM crashes).
     static func loadAll(from directory: URL) -> [RecordingSession] {
+        // Ensure directory exists
+        try? FileManager.default.createDirectory(at: directory,
+                                                  withIntermediateDirectories: true)
+
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
             options: .skipsHiddenFiles
         ) else { return [] }
 
+        let cutoff = Date().addingTimeInterval(-2 * 3600)  // 2 hours ago
+
         return files
             .filter { ["mp4", "mov"].contains($0.pathExtension.lowercased()) }
             .compactMap { url -> RecordingSession? in
+                let asset = AVURLAsset(url: url)
+
+                // Orphan cleanup: delete unreadable files older than 2 hours
+                // (from extension crashes / Jetsam kills)
+                if !asset.isReadable {
+                    let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
+                    if created < cutoff {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    return nil
+                }
+
                 let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
                 let date = values?.creationDate ?? Date()
                 let size = Int64(values?.fileSize ?? 0)
-                // Duration is unknown for pre-existing files; we'll use AVAsset to derive it
-                let asset = AVURLAsset(url: url)
                 let duration = asset.duration.seconds.isNaN ? 0 : asset.duration.seconds
+
                 return RecordingSession(
                     id: UUID(),
                     url: url,
@@ -67,6 +87,3 @@ struct RecordingSession: Identifiable, Equatable {
             .sorted { $0.date > $1.date }
     }
 }
-
-// Allow AVURLAsset import
-import AVFoundation

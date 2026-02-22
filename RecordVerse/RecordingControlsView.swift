@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import ReplayKit
 
 struct RecordingControlsView: View {
 
@@ -33,6 +34,10 @@ struct RecordingControlsView: View {
                 Spacer()
             }
             .padding(.horizontal, 24)
+        }
+        // Refresh list when app enters foreground (broadcast may have stopped)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            recorder.loadRecordings()
         }
         // Surface errors as alerts
         .alert("Recording Error", isPresented: Binding(
@@ -122,50 +127,78 @@ struct RecordingControlsView: View {
         .background(.white.opacity(0.07), in: Capsule())
     }
 
+    // MARK: - Record Button
+
     private var recordButton: some View {
-        Button {
-            withAnimation(.spring(duration: 0.4)) {
-                if recorder.isRecording {
-                    recorder.stopRecording()
-                } else {
-                    recorder.startRecording()
-                }
-            }
-        } label: {
-            ZStack {
-                // Outer glow ring while recording
-                if recorder.isRecording {
-                    Circle()
-                        .strokeBorder(Color.red.opacity(0.4), lineWidth: 6)
-                        .frame(width: 120, height: 120)
-                        .scaleEffect(pulse ? 1.25 : 1.0)
-                        .animation(.easeInOut(duration: 0.9).repeatForever(), value: pulse)
-                }
-
-                // Main button
+        ZStack {
+            // Outer glow ring while recording
+            if recorder.isRecording {
                 Circle()
-                    .fill(
-                        recorder.isRecording
-                        ? AnyShapeStyle(Color.red)
-                        : AnyShapeStyle(LinearGradient(
-                            colors: [Color(hex: "7C3AED"), Color(hex: "A78BFA")],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ))
-                    )
-                    .frame(width: 96, height: 96)
-                    .shadow(
-                        color: recorder.isRecording ? .red.opacity(0.6) : Color(hex: "7C3AED").opacity(0.6),
-                        radius: 20,
-                        x: 0, y: 8
-                    )
-
-                // Icon
-                Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
+                    .strokeBorder(Color.red.opacity(0.4), lineWidth: 6)
+                    .frame(width: 120, height: 120)
+                    .scaleEffect(pulse ? 1.25 : 1.0)
+                    .animation(.easeInOut(duration: 0.9).repeatForever(), value: pulse)
             }
+
+            // Main button circle (decorative layer)
+            Circle()
+                .fill(
+                    recorder.isRecording
+                    ? AnyShapeStyle(Color.red)
+                    : AnyShapeStyle(LinearGradient(
+                        colors: [Color(hex: "7C3AED"), Color(hex: "A78BFA")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ))
+                )
+                .frame(width: 96, height: 96)
+                .shadow(
+                    color: recorder.isRecording ? .red.opacity(0.6) : Color(hex: "7C3AED").opacity(0.6),
+                    radius: 20, x: 0, y: 8
+                )
+
+            // Icon
+            Image(systemName: recorder.isRecording ? "stop.fill" : "record.circle")
+                .font(.system(size: 36, weight: .medium))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+
+            // --- The actual tap target ---
+            #if targetEnvironment(simulator)
+            // Simulator: use a regular Button (mock recording)
+            Color.clear
+                .frame(width: 96, height: 96)
+                .contentShape(Circle())
+                .onTapGesture {
+                    withAnimation(.spring(duration: 0.4)) {
+                        if recorder.isRecording {
+                            recorder.stopRecording()
+                        } else {
+                            recorder.startRecording()
+                        }
+                    }
+                }
+            #else
+            // Real device: overlay the system broadcast picker.
+            // It's transparent and sized to match our decorative button.
+            // `preferredExtension` scopes to our extension → 1 tap start.
+            if recorder.isRecording {
+                // While recording, a simple stop button
+                Color.clear
+                    .frame(width: 96, height: 96)
+                    .contentShape(Circle())
+                    .onTapGesture {
+                        // Stopping the broadcast must be done via RPBroadcastActivityViewController
+                        // or the red status bar. We can't programmatically stop a broadcast.
+                        // Show a hint to the user.
+                        recorder.errorMessage = "Tap the red bar at the top of your screen to stop the broadcast."
+                    }
+            } else {
+                BroadcastPickerRepresentable()
+                    .frame(width: 96, height: 96)
+                    .clipShape(Circle())
+            }
+            #endif
         }
         .disabled(recorder.isSaving)
         .scaleEffect(recorder.isSaving ? 0.92 : 1.0)
@@ -198,6 +231,32 @@ struct RecordingControlsView: View {
             : String(format: "%02d:%02d", m, s)
     }
 }
+
+// MARK: - RPSystemBroadcastPickerView Wrapper
+
+#if !targetEnvironment(simulator)
+/// Wraps RPSystemBroadcastPickerView (UIKit) for use in SwiftUI.
+/// The view is made fully transparent so our decorative button shows through.
+/// `preferredExtension` ensures only RecordVerse appears — no Zoom/Teams picker.
+struct BroadcastPickerRepresentable: UIViewRepresentable {
+
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 96, height: 96))
+        picker.preferredExtension = Bundle.main.bundleIdentifier.map { $0 + ".UploadExtension" }
+        picker.showsMicrophoneButton = false
+        // Make the system button transparent — our SwiftUI circle shows through.
+        if let btn = picker.subviews.first(where: { $0 is UIButton }) as? UIButton {
+            btn.setImage(nil, for: .normal)
+            btn.setImage(nil, for: .highlighted)
+            btn.tintColor = .clear
+        }
+        picker.backgroundColor = .clear
+        return picker
+    }
+
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) { }
+}
+#endif
 
 // MARK: - Hex Color Helper
 extension Color {
